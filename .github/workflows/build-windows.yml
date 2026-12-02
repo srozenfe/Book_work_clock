@@ -9,6 +9,8 @@ on:
       - "book_work_clock.py"
       - "finances.py"
       - "finance_ui.py"
+      - "israel_tax.py"
+      - "tax_profile_ui.py"
       - "tests/**"
       - "manual_time.py"
       - "updater.py"
@@ -40,7 +42,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt pyinstaller
       - name: Compile Python sources
-        run: python -m compileall -q book_work_clock.py manual_time.py updater.py finances.py finance_ui.py
+        run: python -m compileall -q book_work_clock.py manual_time.py updater.py finances.py finance_ui.py israel_tax.py tax_profile_ui.py
       - name: Regression tests for tracking and financial accounting
         run: python -m unittest discover -s tests -p "test_*.py" -v
       - name: Build self-contained Windows executable

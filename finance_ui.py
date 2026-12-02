@@ -234,6 +234,10 @@ class FinanceReportDialog(QDialog):
                 f"Incl VAT {display_money(totals['received_incl_vat'], currency)}  |  "
                 f"VAT {display_money(totals['vat_collected'], currency)}  |  "
                 f"Revenue excl VAT {display_money(totals['revenue_excl_vat'], currency)}  |  "
+                f"Expenses {display_money(totals['deductible_expenses'], currency)}  |  "
+                f"Income tax {display_money(totals['income_tax'], currency)}  |  "
+                f"National Insurance {display_money(totals['national_insurance'], currency)}  |  "
+                f"Other {display_money(totals['other_deductions'], currency)}  |  "
                 f"Estimated net {display_money(totals['net'], currency)}  |  "
                 f"Hours {totals['hours']:.2f}  |  Net/hr {hourly}"
             )

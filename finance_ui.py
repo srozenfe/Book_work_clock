@@ -21,6 +21,11 @@ class FinanceDialog(QDialog):
         self.setWindowTitle("Book payment, VAT and estimated net earnings")
         self.resize(660, 680)
         self.hours = hours
+        self.previous_rates_unconfigured = (
+            config["vat_included"] is None
+            or config["income_tax_percent"] is None
+            or config["national_insurance_percent"] is None
+        )
         self.currency = QComboBox()
         self.currency.addItems(("ILS", "USD", "EUR", "GBP"))
         self.currency.setCurrentText(config["currency"])
@@ -54,6 +59,17 @@ class FinanceDialog(QDialog):
         )
         instructions.setWordWrap(True)
         root.addWidget(instructions)
+        if self.previous_rates_unconfigured:
+            migration_notice = QLabel(
+                "Your earlier payment was saved without VAT/tax details. "
+                "This screen has NOT assumed how that old amount was taxed. "
+                "Please verify the VAT basis and enter estimated tax rates."
+            )
+            migration_notice.setWordWrap(True)
+            migration_notice.setStyleSheet(
+                "color: #805000; font-weight: bold; padding: 8px;"
+            )
+            root.addWidget(migration_notice)
         form = QFormLayout()
         form.addRow("Book payment amount:", self.amount)
         form.addRow("Currency:", self.currency)

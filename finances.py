@@ -72,9 +72,9 @@ def total_finances(records):
     names = (
         "received_incl_vat", "revenue_excl_vat", "vat_collected",
         "deductible_expenses", "taxable_estimate_base",
-        "income_tax", "national_insurance", "other_deductions", "net",
+        "income_tax", "national_insurance", "health_insurance", "other_deductions", "net",
     )
-    totals = {key: sum((r[key] for r in records), Decimal("0.00"))
+    totals = {key: sum((r.get(key, Decimal("0.00")) for r in records), Decimal("0.00"))
               for key in names}
     hours = sum((r["hours"] for r in records), Decimal("0"))
     totals["hours"] = hours

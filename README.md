@@ -14,6 +14,48 @@ A small, privacy-friendly Windows 11 desktop application that tracks time spent 
 - Keep historical time when a book is removed (archived), and show recent time entries.
 - Run in the Windows notification area when the main window is closed.
 
+## Book income, VAT and estimated take-home pay (v0.3.8)
+
+Choose an **active** book and click **Payment / earnings**. Enter the booked
+payment, its currency, whether the entered amount **includes VAT** or
+**excludes VAT**, and the VAT rate (defaults to **18%** for Israel).
+For a payment of **₪5,900 including 18% VAT**, the breakdown is
+**₪5,000 revenue excluding VAT** plus **₪900 VAT**. The same calculations
+also work when entering ₪5,000 *before* VAT.
+
+Enter separately:
+- estimated effective **income-tax percentage**;
+- estimated **National Insurance + health-insurance percentage**;
+- **deductible work expenses** (entered before VAT);
+- optional **other cash deductions** (subtracted after tax).
+
+The application estimates income tax and National Insurance as the entered
+percentages of the income after deductible work expenses (never below zero).
+It then calculates **estimated net income = revenue excluding VAT minus
+expenses, estimated income tax, estimated National Insurance, and other
+deductions**. Net earnings per hour are estimated net divided by tracked
+hours, including manual time entries. These are transparent *per-book*
+cash-flow estimates, not an Israeli personal tax calculation. Progressive
+tax brackets, salaried income, personal allowances, input-VAT credits,
+National Insurance ceilings, and the eventual annual assessment are NOT
+modeled. Consult an accountant for effective rates applicable to your
+circumstances. A zero rate is allowed when explicitly entered, but is not
+assumed for migrated payments.
+
+The dashboard shows the selected book's gross invoice amount, VAT component,
+revenue before tax, estimated deductions, net and net/hour, plus a brief
+**all-books overview**. Click **All books — income, tax and net report** for
+a scrollable per-book table and totals including **archived** books. Totals
+are grouped by currency; **USD, EUR, GBP and ILS are never added together**
+without conversion. Books without confirmed VAT and tax settings are listed
+as **not configured** and excluded from financial totals; this avoids
+silently assuming that old saved payment figures include or exclude VAT.
+The original saved payment amount and all time history remain unchanged.
+
+Each book currently has **one total agreed/received payment amount**, not
+a ledger of partial invoices or bank deposits. Enter the total for the book,
+not one installment, or the cash-flow summary will be incomplete.
+
 ## One-minute inactivity threshold (v0.3.7)
 
 To avoid interruption prompts while reading or reviewing documents, the idle
@@ -142,12 +184,11 @@ Old databases are migrated automatically while retaining existing records.
 
 ## Book payments and effective hourly earnings
 
-Select a book, click **Payment / earnings**, and enter the total payment
-received or agreed for that book plus its currency (ILS, USD, EUR, GBP).
-The dashboard shows the payment amount, tracked hours, and effective earnings
-per hour: **payment / all recorded hours**. Automatic and manual sessions
-both count. When the book has zero tracked hours, the hourly rate displays
-"N/A". These values remain in your local SQLite database.
+Select a book and click **Payment / earnings** for the VAT-inclusive
+and VAT-exclusive income, estimated deductions, and net per-hour calculator
+described above. Automatic and manual sessions both count. When there are
+zero tracked hours the hourly rate shows "N/A". Entries are stored locally
+in the application's SQLite database.
 
 ## Desktop launcher, single instance, and updates (v0.3)
 

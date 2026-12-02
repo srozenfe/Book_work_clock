@@ -867,6 +867,11 @@ class MainWindow(QMainWindow):
         self.update_btn = QPushButton("Check GitHub for updates")
         self.update_btn.clicked.connect(self.check_updates)
         outer.addWidget(self.update_btn)
+        profile_button = QPushButton(
+            "Tax Profile — 2026 annual turnover & editable expenses"
+        )
+        profile_button.clicked.connect(self.edit_tax_profile)
+        outer.addWidget(profile_button)
 
         self.book_tabs = QTabWidget()
         active_tab = QWidget()
@@ -1024,6 +1029,16 @@ class MainWindow(QMainWindow):
         self.refresh_books(select_book_id=book_id)
         self.refresh_history()
 
+    def edit_tax_profile(self):
+        dialog = TaxProfileDialog(self.store.tax_profile(), self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            try:
+                self.store.update_tax_profile(dialog.values())
+            except ValueError as exc:
+                QMessageBox.warning(self, "Tax profile", str(exc))
+                return
+            self.update_earnings()
+
     def update_earnings(self):
         book_id = self.selected_book()
         if book_id is None:
@@ -1039,8 +1054,8 @@ class MainWindow(QMainWindow):
                     f"Payment saved: {display_money(config['payment'], currency)}"
                     f"   |   Tracked: {hours:.2f} hours"
                     "\nVAT and estimated net not configured yet. "
-                    "Click Payment / earnings to confirm the invoice VAT basis "
-                    "and enter your estimated tax rates."
+                    "Click Payment / earnings to confirm the invoice VAT basis. "
+                    "For ILS, the annual Tax Profile estimates tax automatically."
                 )
             else:
                 hourly = (
@@ -1048,16 +1063,25 @@ class MainWindow(QMainWindow):
                     if result["net_per_hour"] is not None
                     else "N/A (no tracked time)"
                 )
+                gross_hourly = (
+                    display_money(result["received_incl_vat"] / result["hours"], currency)
+                    + "/hour" if result["hours"] > 0 else "N/A"
+                )
+                health = display_money(
+                    result.get("health_insurance", 0), currency
+                )
                 self.earnings_label.setText(
                     f"Received incl VAT: {display_money(result['received_incl_vat'], currency)}"
                     f"   |   VAT: {display_money(result['vat_collected'], currency)}"
                     f"   |   Revenue excl VAT: {display_money(result['revenue_excl_vat'], currency)}"
                     f"\nIncome tax: {display_money(result['income_tax'], currency)}"
                     f"   |   National Insurance: {display_money(result['national_insurance'], currency)}"
-                    f"   |   Expenses: {display_money(result['deductible_expenses'], currency)}"
+                    f"   |   Health insurance: {health}"
+                    f"   |   Book expenses: {display_money(result['deductible_expenses'], currency)}"
                     f"   |   Other: {display_money(result['other_deductions'], currency)}"
                     f"\nEstimated NET: {display_money(result['net'], currency)}"
                     f"   |   Tracked: {hours:.2f} hours"
+                    f"   |   Gross incl VAT/hour: {gross_hourly}"
                     f"   |   Estimated NET/hour: {hourly}"
                 )
         self.update_all_income_summary()
@@ -1094,6 +1118,11 @@ class MainWindow(QMainWindow):
             )
         if not summaries:
             summaries = ["No book payments configured yet."]
+        if grouped:
+            summaries.append(
+                "Estimated marginal values; summing them is NOT a full annual "
+                "tax return. Annual expenses are entered once in the Tax Profile."
+            )
         self.all_income_label.setText("\n".join(summaries))
 
     def show_finance_report(self):
@@ -1107,7 +1136,9 @@ class MainWindow(QMainWindow):
             return
         config = self.store.book_finance(book_id)
         hours = self.store.totals().get(book_id, 0) / 3600
-        dialog = FinanceDialog(config, hours, self)
+        dialog = FinanceDialog(
+            config, hours, self, tax_profile=self.store.tax_profile()
+        )
         if dialog.exec() == QDialog.DialogCode.Accepted:
             try:
                 self.store.update_finance(book_id, dialog.values())

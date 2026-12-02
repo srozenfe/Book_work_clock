@@ -14,6 +14,69 @@ A small, privacy-friendly Windows 11 desktop application that tracks time spent 
 - Keep historical time when a book is removed (archived), and show recent time entries.
 - Run in the Windows notification area when the main window is closed.
 
+## Automatic 2026 Israeli tax profile and editable annual expenses (v0.3.9)
+
+Use **Tax Profile — 2026 annual turnover & editable expenses** on the main
+dashboard to edit a single annual self-employed tax profile. Initial values
+reflect the scenario discussed with the user: Israeli woman aged 48, three
+children aged 16, 14, and 9, self-employed-only income in tax year 2026,
+annual business turnover **₪200,000**, **0 annual deductible expenses**,
+**8.75 income-tax credit points**, and VAT **18%**. These are estimates,
+NOT confirmed tax-return facts. The default is that turnover excludes VAT
+and already includes the tracked book invoices; both assumptions can be
+changed via checkboxes. No actual book history or existing payments are
+changed during migration.
+
+**Annual deductible expenses defaults to ₪0.** When the real annual business
+expenses are known, open Tax Profile, edit the amount and Save. This updates
+annual estimated taxable profit and automatically recalculates income tax,
+National Insurance, health contributions, book net amounts and net/hour.
+The full annual expense amount is **not** subtracted from each book again.
+If a cost is separately entered on a particular book, do not also include
+it in the annual expense total: that would double-count it.
+
+For ILS books, the Payment/earnings dialog now uses the annual statutory
+2026 income-tax brackets and the National Insurance Institute's
+self-employed rates and 52% deductible National Insurance adjustment.
+The screen no longer requires manual guessed income-tax or insurance
+percentages for ILS. It shows invoice including VAT, VAT portion, before-VAT
+revenue, additional income tax, additional National Insurance, additional
+health insurance, net, gross/hour and net/hour. An illustrative ₪5,900
+invoice including 18% VAT and zero expenses leaves approximately **₪3,219
+net** under the baseline scenario, with some assumptions discussed below.
+Exact estimates may differ by rounding and actual tax circumstances.
+
+**Important limitations:**
+- This is an **incremental annual-income estimate**, not an accountant's
+  tax computation or statement of the exact legal amount owed.
+- Self-employed-only activity and continuous contributor status are assumed.
+  Employee salary, other income, special National Insurance status, voluntary
+  pension/education-fund contributions, additional credits, VAT input tax,
+  payments versus tax-year accounting, and social-insurance monthly
+  reconciliation are not modeled.
+- Annual baseline turnover may already include the tracked books. Use the
+  **already includes book payments** checkbox accordingly; avoid double
+  counting. If books are included in the baseline, marginal income tax on a
+  selected book compares current annual profit with annual profit without
+  that book. If the books are not included, it adds the book income to the
+  baseline. Different books' marginal estimates do not necessarily sum to
+  the actual annual assessment.
+- The 2026 rates are stored inside the application, as verified for this
+  tax year; they do **not** update live when law or personal circumstances
+  change. Calculations for other years should not reuse these 2026 rules
+  without updating them.
+- Non-ILS books retain the previous manual tax-rate estimate. For migrated
+  books whose existing payments had an unknown VAT basis, the app still
+  asks you to confirm whether VAT is included before showing an estimate.
+
+Official sources:
+- Israel Tax Authority 2026 income tax brackets:
+  https://www.gov.il/BlobFolder/dynamiccollectorresultitem/employers-info-300326-1/he/IncomeTax_IncomeTaxEmployersInfo_employers-info-300326-1.pdf
+- National Insurance Institute 2026 self-employed contributions:
+  https://www.btl.gov.il/insurance/national%20insurance/type_list/self_employed/pages/rates.aspx
+- National Insurance Institute 52% annual contribution-base adjustment:
+  https://www.btl.gov.il/insurance/national%20insurance/type_list/self_employed/pages/hishov.dmey.bituach.aspx
+
 ## Book income, VAT and estimated take-home pay (v0.3.8)
 
 Choose an **active** book and click **Payment / earnings**. Enter the booked

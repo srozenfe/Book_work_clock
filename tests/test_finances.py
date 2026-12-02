@@ -202,6 +202,9 @@ class PriorDatabaseMigrationTests(unittest.TestCase):
                         VALUES (30,17,'2026-11-14T09:00:00+02:00',
                                 '2026-11-14T10:00:00+02:00',3600);
                 """)
+            # sqlite3 context manager commits but does NOT close the connection.
+            # Windows locks the file until this test database handle is closed.
+            db.close()
             with patch.object(app, "APP_DIR", directory), patch.object(
                 app, "DB_FILE", dbfile
             ):

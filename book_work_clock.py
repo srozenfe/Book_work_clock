@@ -19,6 +19,8 @@ from PySide6.QtCore import Qt, QTimer
 from manual_time import ManualSessionDialog, ensure_manual_schema
 from finances import estimate_book_finances, total_finances
 from finance_ui import FinanceDialog, FinanceReportDialog, display_money
+from israel_tax import calculate_incremental_book, validate_profile
+from tax_profile_ui import TaxProfileDialog
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QHBoxLayout, QInputDialog, QLabel, QListWidget,
@@ -221,6 +223,7 @@ class Store:
         ensure_manual_schema(self.db)
         self.ensure_document_schema()
         self.ensure_payment_schema()
+        self.ensure_tax_profile_schema()
         self.db.commit()
 
     def ensure_document_schema(self):
@@ -290,6 +293,64 @@ class Store:
                 self.db.execute(f"ALTER TABLE books ADD COLUMN {name} {sql_type}")
         self.db.commit()
 
+    def ensure_tax_profile_schema(self):
+        """Global annual tax assumptions, independent of individual books.
+
+        Defaults are examples supplied by the user for 2026. No previously
+        saved book payment, receipt or work history is altered.
+        """
+        self.db.execute("""
+            CREATE TABLE IF NOT EXISTS tax_profile (
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                tax_year INTEGER NOT NULL DEFAULT 2026,
+                annual_turnover REAL NOT NULL DEFAULT 200000,
+                annual_expenses REAL NOT NULL DEFAULT 0,
+                turnover_includes_vat INTEGER NOT NULL DEFAULT 0,
+                turnover_includes_books INTEGER NOT NULL DEFAULT 1,
+                credit_points REAL NOT NULL DEFAULT 8.75,
+                vat_rate REAL NOT NULL DEFAULT 18
+            )
+        """)
+        self.db.execute("INSERT OR IGNORE INTO tax_profile(id) VALUES (1)")
+        self.db.commit()
+
+    def tax_profile(self):
+        row = self.db.execute(
+            """SELECT tax_year,annual_turnover,annual_expenses,
+                      turnover_includes_vat,turnover_includes_books,
+                      credit_points,vat_rate
+               FROM tax_profile WHERE id=1"""
+        ).fetchone()
+        if row is None:
+            raise ValueError("Tax profile database initialization failed.")
+        keys = (
+            "tax_year", "annual_turnover", "annual_expenses",
+            "turnover_includes_vat", "turnover_includes_books",
+            "credit_points", "vat_rate"
+        )
+        values = dict(zip(keys, row))
+        values["turnover_includes_vat"] = bool(values["turnover_includes_vat"])
+        values["turnover_includes_books"] = bool(values["turnover_includes_books"])
+        return values
+
+    def update_tax_profile(self, values):
+        validate_profile(values)
+        with self.db:
+            self.db.execute(
+                """UPDATE tax_profile
+                   SET tax_year=?,annual_turnover=?,annual_expenses=?,
+                       turnover_includes_vat=?,turnover_includes_books=?,
+                       credit_points=?,vat_rate=?
+                   WHERE id=1""",
+                (
+                    values["tax_year"], values["annual_turnover"],
+                    values["annual_expenses"],
+                    int(values["turnover_includes_vat"]),
+                    int(values["turnover_includes_books"]),
+                    values["credit_points"], values["vat_rate"]
+                )
+            )
+
     def book_payment(self, book_id):
         """Legacy accessor retained for existing clients and tests."""
         return self.db.execute(
@@ -353,11 +414,18 @@ class Store:
             if result.rowcount != 1:
                 raise ValueError("The selected book no longer exists.")
 
-    @staticmethod
-    def calculate_finance(config, hours):
-        if config is None or any(config[name] is None for name in
-                                  ("vat_included", "income_tax_percent",
-                                   "national_insurance_percent")):
+    def calculate_finance(self, config, hours):
+        if config is None or config["vat_included"] is None:
+            return None
+        if config["currency"] == "ILS":
+            # The annual 2026 model replaces fixed guessed tax percentages.
+            # Existing per-book manual rates remain saved for audit/backcompat.
+            return calculate_incremental_book(
+                config, self.tax_profile(), hours=hours
+            )
+        if any(config[name] is None for name in (
+            "income_tax_percent", "national_insurance_percent"
+        )):
             return None
         return estimate_book_finances(
             config["payment"], includes_vat=config["vat_included"],

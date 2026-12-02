@@ -115,7 +115,7 @@ class FinancialDatabaseTests(unittest.TestCase):
 
     def test_saving_finance_and_archive_retains_net_and_history(self):
         book_id, _ = self.store.add_book("Book", [r"C:\\Files\\new.docx"])
-        self.store.update_finance(book_id, self.config())
+        self.store.update_finance(book_id, self.config(currency="USD"))
         from datetime import timezone
         start = datetime(2026, 11, 14, 10, tzinfo=timezone.utc)
         self.store.add_manual(

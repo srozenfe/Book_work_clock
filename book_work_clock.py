@@ -823,10 +823,22 @@ class MainWindow(QMainWindow):
         self.book_tabs.addTab(archive_tab, "Archive")
         outer.addWidget(self.book_tabs)
         self.earnings_label = QLabel("Select a book to see earnings")
+        self.earnings_label.setWordWrap(True)
         self.earnings_label.setStyleSheet(
-            "font-size: 16px; font-weight: bold; padding: 10px; color: #1762c0;"
+            "font-size: 13px; font-weight: bold; padding: 10px; color: #1762c0;"
         )
         outer.addWidget(self.earnings_label)
+        self.all_income_label = QLabel("All-books income: not configured")
+        self.all_income_label.setWordWrap(True)
+        self.all_income_label.setStyleSheet(
+            "font-size: 12px; padding: 8px; color: #1d2d45;"
+        )
+        outer.addWidget(self.all_income_label)
+        income_report_button = QPushButton(
+            "All books — income, tax and net report (including archive)"
+        )
+        income_report_button.clicked.connect(self.show_finance_report)
+        outer.addWidget(income_report_button)
         self.books_list.currentItemChanged.connect(
             lambda current, previous: self.on_book_selected()
         )
@@ -942,52 +954,92 @@ class MainWindow(QMainWindow):
         book_id = self.selected_book()
         if book_id is None:
             self.earnings_label.setText("Select a book to see earnings")
-            return
-        payment, currency = self.store.book_payment(book_id)
-        total_seconds = self.store.totals().get(book_id, 0)
-        hours = total_seconds / 3600
-        symbol = {"ILS": "₪", "USD": "$", "EUR": "€", "GBP": "£"}.get(currency, currency)
-        hourly = payment / hours if hours > 0 else None
-        self.earnings_label.setText(
-            f"Payment: {symbol}{payment:,.2f}   |   "
-            f"Tracked: {hours:.2f} hours   |   "
-            f"Effective hourly earnings: "
-            + (f"{symbol}{hourly:,.2f}/hour" if hourly is not None else "N/A (no work time yet)")
-        )
+        else:
+            config = self.store.book_finance(book_id)
+            total_seconds = self.store.totals().get(book_id, 0)
+            hours = total_seconds / 3600
+            currency = config["currency"]
+            result = self.store.calculate_finance(config, hours)
+            if result is None:
+                self.earnings_label.setText(
+                    f"Payment saved: {display_money(config['payment'], currency)}"
+                    f"   |   Tracked: {hours:.2f} hours"
+                    "\nVAT and estimated net not configured yet. "
+                    "Click Payment / earnings to confirm the invoice VAT basis "
+                    "and enter your estimated tax rates."
+                )
+            else:
+                hourly = (
+                    display_money(result["net_per_hour"], currency) + "/hour"
+                    if result["net_per_hour"] is not None
+                    else "N/A (no tracked time)"
+                )
+                self.earnings_label.setText(
+                    f"Received incl VAT: {display_money(result['received_incl_vat'], currency)}"
+                    f"   |   VAT: {display_money(result['vat_collected'], currency)}"
+                    f"   |   Revenue excl VAT: {display_money(result['revenue_excl_vat'], currency)}"
+                    f"\nIncome tax: {display_money(result['income_tax'], currency)}"
+                    f"   |   National Insurance: {display_money(result['national_insurance'], currency)}"
+                    f"   |   Expenses: {display_money(result['deductible_expenses'], currency)}"
+                    f"   |   Other: {display_money(result['other_deductions'], currency)}"
+                    f"\nEstimated NET: {display_money(result['net'], currency)}"
+                    f"   |   Tracked: {hours:.2f} hours"
+                    f"   |   Estimated NET/hour: {hourly}"
+                )
+        self.update_all_income_summary()
+
+    def update_all_income_summary(self):
+        rows = self.store.finance_rows()
+        grouped = {}
+        missing = {}
+        for title, archived, config, hours, amounts in rows:
+            currency = config["currency"]
+            if amounts is None:
+                missing[currency] = missing.get(currency, 0) + 1
+            else:
+                grouped.setdefault(currency, []).append(amounts)
+        summaries = []
+        for currency, records in sorted(grouped.items()):
+            totals = total_finances(records)
+            hourly = (
+                display_money(totals["net_per_hour"], currency) + "/hour"
+                if totals["net_per_hour"] is not None else "N/A"
+            )
+            summaries.append(
+                f"ALL BOOKS ({currency}, active + archived): "
+                f"Incl VAT {display_money(totals['received_incl_vat'], currency)}"
+                f"  |  Excl VAT {display_money(totals['revenue_excl_vat'], currency)}"
+                f"  |  Estimated net {display_money(totals['net'], currency)}"
+                f"  |  Net/hour {hourly}"
+            )
+        if missing:
+            count = sum(missing.values())
+            summaries.append(
+                f"{count} book(s) excluded from estimated totals until you "
+                "configure their VAT and tax fields."
+            )
+        if not summaries:
+            summaries = ["No book payments configured yet."]
+        self.all_income_label.setText("\n".join(summaries))
+
+    def show_finance_report(self):
+        dialog = FinanceReportDialog(self.store.finance_rows(), self)
+        dialog.exec()
 
     def edit_payment(self):
         book_id = self.selected_book()
         if book_id is None:
             QMessageBox.information(self, "Select a book", "Select a book first.")
             return
-        payment, currency = self.store.book_payment(book_id)
-        from PySide6.QtWidgets import QDoubleSpinBox, QComboBox
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Book payment")
-        form = QFormLayout(dialog)
-        amount = QDoubleSpinBox()
-        amount.setDecimals(2)
-        amount.setRange(0, 999999999)
-        amount.setValue(payment)
-        money = QComboBox()
-        for item in ("ILS", "USD", "EUR", "GBP"):
-            money.addItem(item)
-        money.setCurrentText(currency)
-        form.addRow("Total payment for this book:", amount)
-        form.addRow("Currency:", money)
-        form.addRow(QLabel(
-            "Effective hourly earnings = total payment / all tracked hours.\n"
-            "Both automatic and manual work entries are included."
-        ))
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Save |
-            QDialogButtonBox.StandardButton.Cancel
-        )
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        form.addRow(buttons)
+        config = self.store.book_finance(book_id)
+        hours = self.store.totals().get(book_id, 0) / 3600
+        dialog = FinanceDialog(config, hours, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.store.update_payment(book_id, amount.value(), money.currentText())
+            try:
+                self.store.update_finance(book_id, dialog.values())
+            except ValueError as exc:
+                QMessageBox.warning(self, "Invalid financial settings", str(exc))
+                return
             self.update_earnings()
 
     def check_updates(self):

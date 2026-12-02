@@ -173,5 +173,71 @@ class FinancialDatabaseTests(unittest.TestCase):
         self.assertIsNone(self.store.book_finance(book_id)["vat_included"])
 
 
+class PriorDatabaseMigrationTests(unittest.TestCase):
+    def test_v037_book_and_session_survive_schema_upgrade(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            dbfile = directory / "legacy.sqlite3"
+            with sqlite3.connect(dbfile) as db:
+                db.executescript("""
+                    CREATE TABLE books (
+                        id INTEGER PRIMARY KEY,
+                        title TEXT NOT NULL,
+                        document_path TEXT NOT NULL,
+                        archived INTEGER NOT NULL DEFAULT 0,
+                        payment REAL NOT NULL DEFAULT 0,
+                        currency TEXT NOT NULL DEFAULT 'ILS'
+                    );
+                    CREATE TABLE sessions (
+                        id INTEGER PRIMARY KEY,
+                        book_id INTEGER NOT NULL,
+                        started_at TEXT NOT NULL,
+                        ended_at TEXT NOT NULL,
+                        seconds REAL NOT NULL DEFAULT 0,
+                        FOREIGN KEY(book_id) REFERENCES books(id)
+                    );
+                    INSERT INTO books (id,title,document_path,archived,payment,currency)
+                        VALUES (17,'Original', 'original.docx', 1, 5900, 'ILS');
+                    INSERT INTO sessions (id,book_id,started_at,ended_at,seconds)
+                        VALUES (30,17,'2026-11-14T09:00:00+02:00',
+                                '2026-11-14T10:00:00+02:00',3600);
+                """)
+            with patch.object(app, "APP_DIR", directory), patch.object(
+                app, "DB_FILE", dbfile
+            ):
+                store = app.Store()
+                try:
+                    self.assertEqual(store.book_payment(17), (5900.0, "ILS"))
+                    self.assertIsNone(store.book_finance(17)["vat_included"])
+                    self.assertEqual(store.totals()[17], 3600)
+                    self.assertEqual(len(store.history(17)), 1)
+                    self.assertEqual(store.document_paths(17), ["original.docx"])
+                    self.assertEqual(store.archived_books()[0][0], 17)
+                finally:
+                    store.db.close()
+
+
+class FinancialDialogTests(unittest.TestCase):
+    def test_payment_preview_updates_inclusive_vat_and_net(self):
+        from PySide6.QtWidgets import QApplication
+        from finance_ui import FinanceDialog
+        qt_app = QApplication.instance() or QApplication([])
+        config = dict(
+            payment=5900, currency="ILS", vat_included=None, vat_rate=18,
+            income_tax_percent=None, national_insurance_percent=None,
+            deductible_expenses=0, other_deductions=0,
+        )
+        dialog = FinanceDialog(config, 10)
+        self.assertIn("5,000.00", dialog.preview.text())
+        self.assertIn("900.00", dialog.preview.text())
+        dialog.income_tax.setValue(20)
+        dialog.insurance.setValue(10)
+        dialog.expenses.setValue(100)
+        dialog.other.setValue(50)
+        self.assertIn("3,380.00", dialog.preview.text())
+        self.assertIn("338.00", dialog.preview.text())
+        dialog.close()
+
+
 if __name__ == "__main__":
     unittest.main()

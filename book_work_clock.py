@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QFormLayout, QHBoxLayout, QInputDialog, QLabel, QListWidget,
     QMainWindow, QMessageBox, QPushButton, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget, QSystemTrayIcon, QMenu,
-    QTabWidget, QRadioButton, QButtonGroup, QGroupBox,
+    QTabWidget, QRadioButton, QButtonGroup, QGroupBox, QScrollArea,
 )
 from PySide6.QtGui import QAction, QIcon
 
@@ -758,8 +758,14 @@ class MainWindow(QMainWindow):
         self.ticker.start(1000)
 
     def build_ui(self):
+        # Finance rows add detail to an already busy editing dashboard.
+        # Scrolling keeps every control and the five-row history reachable on
+        # smaller Windows laptop displays without changing their behavior.
         root = QWidget()
-        self.setCentralWidget(root)
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(root)
+        self.setCentralWidget(scroll)
         outer = QVBoxLayout(root)
         heading = QLabel(f"Book Work Clock  •  Writing Dashboard  •  v{APP_VERSION}")
         heading.setStyleSheet("font-size: 26px; font-weight: bold; padding: 8px;")

@@ -17,6 +17,8 @@ from updater import APP_VERSION, check_for_updates
 import psutil
 from PySide6.QtCore import Qt, QTimer
 from manual_time import ManualSessionDialog, ensure_manual_schema
+from finances import estimate_book_finances, total_finances
+from finance_ui import FinanceDialog, FinanceReportDialog, display_money
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QHBoxLayout, QInputDialog, QLabel, QListWidget,
@@ -266,22 +268,123 @@ class Store:
         )
 
     def ensure_payment_schema(self):
+        """Extend old book payments without guessing whether VAT was included.
+
+        The old 'payment' and 'currency' columns stay intact. VAT and both tax
+        percentages remain unconfigured (NULL) until the user explicitly
+        saves financial settings. This avoids silently reclassifying old data.
+        """
         columns = {row[1] for row in self.db.execute("PRAGMA table_info(books)")}
-        if "payment" not in columns:
-            self.db.execute("ALTER TABLE books ADD COLUMN payment REAL NOT NULL DEFAULT 0")
-        if "currency" not in columns:
-            self.db.execute("ALTER TABLE books ADD COLUMN currency TEXT NOT NULL DEFAULT 'ILS'")
+        additions = (
+            ("payment", "REAL NOT NULL DEFAULT 0"),
+            ("currency", "TEXT NOT NULL DEFAULT 'ILS'"),
+            ("vat_included", "INTEGER"),
+            ("vat_rate", "REAL NOT NULL DEFAULT 18"),
+            ("income_tax_percent", "REAL"),
+            ("national_insurance_percent", "REAL"),
+            ("deductible_expenses", "REAL NOT NULL DEFAULT 0"),
+            ("other_deductions", "REAL NOT NULL DEFAULT 0"),
+        )
+        for name, sql_type in additions:
+            if name not in columns:
+                self.db.execute(f"ALTER TABLE books ADD COLUMN {name} {sql_type}")
         self.db.commit()
 
     def book_payment(self, book_id):
+        """Legacy accessor retained for existing clients and tests."""
         return self.db.execute(
             "SELECT payment,currency FROM books WHERE id=?", (book_id,)
         ).fetchone()
 
     def update_payment(self, book_id, payment, currency):
-        self.db.execute("UPDATE books SET payment=?,currency=? WHERE id=?",
-                        (payment, currency, book_id))
+        """Legacy setter: do not invent VAT or income tax assumptions."""
+        self.db.execute(
+            "UPDATE books SET payment=?,currency=? WHERE id=?",
+            (payment, currency, book_id)
+        )
         self.db.commit()
+
+    def book_finance(self, book_id):
+        row = self.db.execute(
+            """SELECT payment,currency,vat_included,vat_rate,
+                      income_tax_percent,national_insurance_percent,
+                      deductible_expenses,other_deductions
+               FROM books WHERE id=?""",
+            (book_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        keys = (
+            "payment", "currency", "vat_included", "vat_rate",
+            "income_tax_percent", "national_insurance_percent",
+            "deductible_expenses", "other_deductions",
+        )
+        config = dict(zip(keys, row))
+        if config["vat_included"] is not None:
+            config["vat_included"] = bool(config["vat_included"])
+        return config
+
+    def update_finance(self, book_id, values):
+        """Save editable per-book rates/expenses and original invoice amount."""
+        estimate_book_finances(
+            values["payment"], includes_vat=values["vat_included"],
+            vat_percent=values["vat_rate"],
+            income_tax_percent=values["income_tax_percent"],
+            national_insurance_percent=values["national_insurance_percent"],
+            deductible_expenses=values["deductible_expenses"],
+            other_deductions=values["other_deductions"],
+        )
+        with self.db:
+            result = self.db.execute(
+                """UPDATE books SET
+                    payment=?,currency=?,vat_included=?,vat_rate=?,
+                    income_tax_percent=?,national_insurance_percent=?,
+                    deductible_expenses=?,other_deductions=?
+                   WHERE id=?""",
+                (
+                    values["payment"], values["currency"],
+                    int(values["vat_included"]), values["vat_rate"],
+                    values["income_tax_percent"],
+                    values["national_insurance_percent"],
+                    values["deductible_expenses"],
+                    values["other_deductions"], book_id,
+                ),
+            )
+            if result.rowcount != 1:
+                raise ValueError("The selected book no longer exists.")
+
+    @staticmethod
+    def calculate_finance(config, hours):
+        if config is None or any(config[name] is None for name in
+                                  ("vat_included", "income_tax_percent",
+                                   "national_insurance_percent")):
+            return None
+        return estimate_book_finances(
+            config["payment"], includes_vat=config["vat_included"],
+            vat_percent=config["vat_rate"],
+            income_tax_percent=config["income_tax_percent"],
+            national_insurance_percent=config["national_insurance_percent"],
+            deductible_expenses=config["deductible_expenses"],
+            other_deductions=config["other_deductions"],
+            hours=hours,
+        )
+
+    def finance_rows(self):
+        """All books, including archive, for an honest total-revenue report."""
+        records = self.db.execute(
+            """SELECT b.id,b.title,b.archived,COALESCE(SUM(s.seconds),0)
+               FROM books b LEFT JOIN sessions s ON s.book_id=b.id
+               GROUP BY b.id ORDER BY b.title"""
+        ).fetchall()
+        result = []
+        for book_id, title, archived, seconds in records:
+            config = self.book_finance(book_id)
+            hours = seconds / 3600
+            result.append((
+                title, bool(archived), config, hours,
+                self.calculate_finance(config, hours),
+            ))
+        return result
 
     def books(self):
         return self.db.execute(

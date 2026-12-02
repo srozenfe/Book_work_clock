@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QHeaderView,
 )
 from finances import estimate_book_finances, total_finances, CURRENCIES
+from israel_tax import calculate_incremental_book
 
 
 def display_money(amount, currency="ILS"):
@@ -14,18 +15,15 @@ def display_money(amount, currency="ILS"):
 
 
 class FinanceDialog(QDialog):
-    """Enter invoiced payment and user-provided effective tax assumptions."""
+    """Edit invoice and preview statutory 2026 income estimate for ILS books."""
 
-    def __init__(self, config, hours, parent=None):
+    def __init__(self, config, hours, parent=None, tax_profile=None):
         super().__init__(parent)
         self.setWindowTitle("Book payment, VAT and estimated net earnings")
         self.resize(660, 680)
         self.hours = hours
-        self.previous_rates_unconfigured = (
-            config["vat_included"] is None
-            or config["income_tax_percent"] is None
-            or config["national_insurance_percent"] is None
-        )
+        self.tax_profile = tax_profile
+        self.previous_rates_unconfigured = config["vat_included"] is None
         self.currency = QComboBox()
         self.currency.addItems(("ILS", "USD", "EUR", "GBP"))
         self.currency.setCurrentText(config["currency"])
@@ -53,17 +51,16 @@ class FinanceDialog(QDialog):
 
         root = QVBoxLayout(self)
         instructions = QLabel(
-            "Enter the book's total agreed/received payment. "
-            "If the amount already includes VAT, select the first option. "
-            "Enter your own estimated tax and insurance percentages."
+            "Enter the total agreed/received payment. Confirm whether "
+            "it includes VAT. For ILS, 2026 income tax, National Insurance "
+            "and health insurance are estimated from your annual Tax Profile."
         )
         instructions.setWordWrap(True)
         root.addWidget(instructions)
         if self.previous_rates_unconfigured:
             migration_notice = QLabel(
-                "Your earlier payment was saved without VAT/tax details. "
-                "This screen has NOT assumed how that old amount was taxed. "
-                "Please verify the VAT basis and enter estimated tax rates."
+                "This book's old payment had no confirmed VAT basis. "
+                "Please choose whether the amount includes VAT before saving."
             )
             migration_notice.setWordWrap(True)
             migration_notice.setStyleSheet(
@@ -75,11 +72,19 @@ class FinanceDialog(QDialog):
         form.addRow("Currency:", self.currency)
         form.addRow("VAT input:", self.vat_mode)
         form.addRow("VAT rate (מע״מ):", self.vat)
-        form.addRow("Estimated income tax rate (%):", self.income_tax)
-        form.addRow("Estimated National Insurance + health (%):", self.insurance)
+        form.addRow("Manual income-tax rate (non-ILS only):", self.income_tax)
+        form.addRow("Manual insurance rate (non-ILS only):", self.insurance)
         form.addRow("Deductible work expenses (before VAT):", self.expenses)
         form.addRow("Other cash deductions:", self.other)
         root.addLayout(form)
+        self.form = form
+        self.tax_note = QLabel(
+            "For ILS: automatic 2026 annual tax profile calculation. "
+            "Update annual expenses in the Tax Profile button. "
+            "Avoid entering the same expense in both places."
+        )
+        self.tax_note.setWordWrap(True)
+        root.addWidget(self.tax_note)
 
         self.preview = QLabel("")
         self.preview.setWordWrap(True)
@@ -91,11 +96,11 @@ class FinanceDialog(QDialog):
         root.addWidget(self.preview)
 
         note = QLabel(
-            "Estimate only, not a tax assessment. Income tax and National "
-            "Insurance depend on your annual earnings and circumstances. "
-            "Expenses reduce the simplified tax base; other deductions are "
-            "subtracted after taxes. Input-VAT credits and annual tax credits "
-            "are not calculated. Use 0% only when appropriate to your situation."
+            "Estimate only; not a tax assessment. The 2026 model includes "
+            "income-tax brackets, 8.75 default credit points and self-employed "
+            "National Insurance bands. It excludes pensions, extra income, "
+            "special credits and input-VAT settlements. Contact an accountant "
+            "before relying on the result for tax filing."
         )
         note.setWordWrap(True)
         note.setStyleSheet("color: #56647a; font-size: 11px;")
@@ -114,8 +119,8 @@ class FinanceDialog(QDialog):
         ):
             control.valueChanged.connect(self.update_preview)
         self.vat_mode.currentIndexChanged.connect(self.update_preview)
-        self.currency.currentIndexChanged.connect(self.update_preview)
-        self.update_preview()
+        self.currency.currentIndexChanged.connect(self.on_currency_changed)
+        self.on_currency_changed()
 
     @staticmethod
     def spin(value, minimum, maximum, percent=False):
@@ -140,28 +145,50 @@ class FinanceDialog(QDialog):
             "other_deductions": self.other.value(),
         }
 
+    def on_currency_changed(self, *_):
+        automatic = (
+            self.currency.currentText() == "ILS"
+            and self.tax_profile is not None
+        )
+        self.form.setRowVisible(self.income_tax, not automatic)
+        self.form.setRowVisible(self.insurance, not automatic)
+        self.tax_note.setVisible(automatic)
+        self.update_preview()
+
     def update_preview(self, *_):
         values = self.values()
-        amounts = estimate_book_finances(
-            values["payment"], includes_vat=values["vat_included"],
-            vat_percent=values["vat_rate"],
-            income_tax_percent=values["income_tax_percent"],
-            national_insurance_percent=values["national_insurance_percent"],
-            deductible_expenses=values["deductible_expenses"],
-            other_deductions=values["other_deductions"],
-            hours=self.hours,
+        automatic = (
+            values["currency"] == "ILS" and self.tax_profile is not None
         )
+        if automatic:
+            amounts = calculate_incremental_book(
+                values, self.tax_profile, hours=self.hours,
+            )
+        else:
+            amounts = estimate_book_finances(
+                values["payment"], includes_vat=values["vat_included"],
+                vat_percent=values["vat_rate"],
+                income_tax_percent=values["income_tax_percent"],
+                national_insurance_percent=values["national_insurance_percent"],
+                deductible_expenses=values["deductible_expenses"],
+                other_deductions=values["other_deductions"],
+                hours=self.hours,
+            )
         currency = values["currency"]
-        rows = (
+        rows = [
             ("Total invoice incl. VAT", "received_incl_vat"),
             ("VAT component", "vat_collected"),
             ("Revenue excl. VAT", "revenue_excl_vat"),
-            ("Deductible expenses", "deductible_expenses"),
+            ("Additional book expenses", "deductible_expenses"),
             ("Estimated income tax", "income_tax"),
-            ("Estimated National Insurance + health", "national_insurance"),
+            ("Estimated National Insurance", "national_insurance"),
+        ]
+        if automatic:
+            rows.append(("Estimated health insurance", "health_insurance"))
+        rows.extend((
             ("Other deductions", "other_deductions"),
             ("ESTIMATED NET", "net"),
-        )
+        ))
         text = "\n".join(
             f"{label}: {display_money(amounts[key], currency)}"
             for label, key in rows
@@ -171,8 +198,12 @@ class FinanceDialog(QDialog):
             if amounts["net_per_hour"] is not None else
             "N/A (no tracked work yet)"
         )
+        mode = (
+            "Automatic Israeli self-employed annual estimate (2026)"
+            if automatic else "Manual tax estimate (non-ILS)"
+        )
         self.preview.setText(
-            f"{text}\nTracked: {self.hours:.2f} hours\n"
+            f"{mode}\n{text}\nTracked: {self.hours:.2f} hours\n"
             f"ESTIMATED NET / HOUR: {hourly}"
         )
 
@@ -183,7 +214,7 @@ class FinanceReportDialog(QDialog):
     HEADERS = [
         "Book", "Status", "Currency", "Gross incl VAT", "VAT",
         "Revenue excl VAT", "Expenses", "Income tax", "Nat. Insurance",
-        "Other", "Estimated net", "Hours", "Net / hour",
+        "Health", "Other", "Estimated net", "Hours", "Net / hour",
     ]
 
     def __init__(self, rows, parent=None):
@@ -192,9 +223,11 @@ class FinanceReportDialog(QDialog):
         self.resize(1250, 680)
         root = QVBoxLayout(self)
         info = QLabel(
-            "Active and archived books are included. Each book requires saved "
-            "VAT and tax settings to appear in estimated totals. "
-            "Different currencies are NEVER added together."
+            "Active and archived books are included. Confirm VAT basis for "
+            "each book. ILS uses the shared Israeli 2026 tax profile; "
+            "non-ILS uses saved manual rates. Marginal estimates for separate "
+            "books are illustrative and may not sum to the actual annual tax. "
+            "Currencies are never combined."
         )
         info.setWordWrap(True)
         root.addWidget(info)
@@ -216,7 +249,7 @@ class FinanceReportDialog(QDialog):
                 )
                 values = [
                     title, "Archived" if archived else "Active", currency,
-                    "Not configured", "—", "—", "—", "—", "—", "—", "—",
+                    "Not configured", "—", "—", "—", "—", "—", "—", "—", "—",
                     f"{hours:.2f}", "—",
                 ]
             else:
@@ -229,6 +262,7 @@ class FinanceReportDialog(QDialog):
                     display_money(finance["deductible_expenses"], currency),
                     display_money(finance["income_tax"], currency),
                     display_money(finance["national_insurance"], currency),
+                    display_money(finance.get("health_insurance", 0), currency),
                     display_money(finance["other_deductions"], currency),
                     display_money(finance["net"], currency),
                     f"{finance['hours']:.2f}",
@@ -253,6 +287,7 @@ class FinanceReportDialog(QDialog):
                 f"Expenses {display_money(totals['deductible_expenses'], currency)}  |  "
                 f"Income tax {display_money(totals['income_tax'], currency)}  |  "
                 f"National Insurance {display_money(totals['national_insurance'], currency)}  |  "
+                f"Health {display_money(totals['health_insurance'], currency)}  |  "
                 f"Other {display_money(totals['other_deductions'], currency)}  |  "
                 f"Estimated net {display_money(totals['net'], currency)}  |  "
                 f"Hours {totals['hours']:.2f}  |  Net/hr {hourly}"
